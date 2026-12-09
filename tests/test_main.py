@@ -2,6 +2,7 @@
 
 from fastapi.testclient import TestClient
 
+from app import main
 from app.main import app
 
 client = TestClient(app)  # calls the app in memory; no server needed
@@ -26,3 +27,14 @@ def test_score_priority():
 
 def test_empty_message_is_rejected():
     assert client.post("/api/score", json={"message": ""}).status_code == 422
+
+
+def test_feature_flag(tmp_path, monkeypatch):
+    def explained():
+        body = client.post("/api/score", json={"message": "outage"}, headers={"X-User": "ann"})
+        return "explanation" in body.json()
+
+    monkeypatch.setattr(main, "FLAGS_FILE", tmp_path / "flags.json")
+    assert not explained()  # no flags file: off
+    (tmp_path / "flags.json").write_text('{"explain_score": 100}')
+    assert explained()  # on for 100% of users, without restarting the app

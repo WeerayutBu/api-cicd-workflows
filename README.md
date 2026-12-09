@@ -40,3 +40,22 @@ curl -X POST localhost:8000/api/score -H 'Content-Type: application/json' \
   -d '{"message": "critical outage"}'
 # {"priority":"high","matched_terms":["critical","outage"]}
 ```
+
+## Try each deployment strategy
+
+`deploy/lab.sh` runs nginx in front of two app versions on your machine (needs Docker). Each strategy is one small nginx file in `deploy/nginx/`.
+
+![nginx proxies to app-blue (v1) and app-green (v2); only the nginx rule changes between strategies](docs/server-layout.svg)
+
+```bash
+deploy/lab.sh up                  # app-blue (v1), app-green (v2), nginx on :8080
+deploy/lab.sh use green           # Blue/Green: flip all traffic; `use blue` rolls back
+deploy/lab.sh use canary          # Canary: ~5% to v2
+deploy/lab.sh hits 100            # count which version answered
+deploy/lab.sh use ab              # A/B: header "X-Group: b" sees v2
+deploy/lab.sh hits 10 b
+echo '{"explain_score": 20}' > deploy/flags/flags.json
+deploy/lab.sh users 100           # Feature flag: ~20 of 100 users get the new field, no restart
+deploy/lab.sh roll                # Rolling: replace 3 replicas one at a time
+deploy/lab.sh down
+```
