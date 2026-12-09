@@ -9,3 +9,10 @@ models/
 wandb/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+infra/.terraform/
+infra/.terraform.lock.hcl
+infra/*.tfstate
+infra/*.tfstate.*
