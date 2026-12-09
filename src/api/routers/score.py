@@ -1,25 +1,18 @@
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-router = APIRouter(prefix="/api", tags=["scoring"])
+router = APIRouter()
 
-URGENT_KEYWORDS = frozenset({"outage", "critical", "down", "breach", "rollback", "urgent"})
-
-
-class ScoreRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=500)
+URGENT_WORDS = {"critical", "outage", "down", "urgent", "rollback", "breach"}
 
 
-class ScoreResponse(BaseModel):
-    priority: str
-    matched_terms: list[str]
-    word_count: int
+class Ticket(BaseModel):
+    message: str = Field(min_length=1, max_length=500)
 
 
-@router.post("/score", response_model=ScoreResponse)
-def score_ticket(payload: ScoreRequest) -> ScoreResponse:
-    words = [w.strip(".,!?;:()[]{}\"'").lower() for w in payload.message.split()]
-    tokens = [w for w in words if w]
-    matched = sorted({w for w in tokens if w in URGENT_KEYWORDS})
-    priority = "high" if len(matched) >= 2 else "medium" if len(matched) == 1 else "low"
-    return ScoreResponse(priority=priority, matched_terms=matched, word_count=len(tokens))
+@router.post("/api/score")
+def score(ticket: Ticket) -> dict:
+    words = {w.strip(".,!?").lower() for w in ticket.message.split()}
+    matched = sorted(words & URGENT_WORDS)
+    priority = ["low", "medium", "high"][min(len(matched), 2)]
+    return {"priority": priority, "matched_terms": matched}
