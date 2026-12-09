@@ -1,47 +1,108 @@
 # API CI/CD Workflows — End-to-End CI/CD & Terraform Demo
 
-Reference **6-stage CI/CD pipeline** pairing **FastAPI**, **Ruff** (code-smell, complexity, and Bandit security gates), **Pytest** (`>= 90%` coverage), a non-root **Docker** image published **once** to **GHCR** by immutable `@sha256` digest, automated **container HTTP smoke probes**, and **Terraform** promotion from **Staging → Production**.
+A small **FastAPI** service with a complete **6-stage CI/CD pipeline**: code-smell and security checks, tests with a coverage gate, a container smoke test, **one** immutable image published to **GHCR**, and **Terraform** promotion from **Staging → Production**.
 
-Companion repository for [CI/CD — Continuous Integration & Delivery](https://weerayutbu.com/posts/systems/ci-cd/).
+Companion to the blog post [CI/CD — Continuous Integration & Delivery](https://weerayutbu.com/posts/systems/ci-cd/).
 
-## Six-Stage Pipeline (`.github/workflows/ci.yml`)
+## The big picture: build once, promote the same image
 
-```text
-[Push / PR]
-   ├──► 1. Lint, Code Smells & IaC   (ruff format + bugbear/bandit/complexity + terraform validate)
-   └──► 2. Unit & Contract Tests     (pytest >= 90% coverage)
-             │
-             ▼
-        3. Container Build & Smoke   (non-root image + live /health, /api/version, POST /api/score)
-             │  (merge to main)
-             ▼
-        4. Publish Immutable GHCR    (build ONCE -> ghcr.io/weerayutbu/api-cicd-workflows@sha256:...)
-             │
-             ▼
-        5. CD Deploy Staging         (terraform apply -var="image_ref=@sha256:..." + smoke check)
-             │
-             ▼
-        6. CD Promote Production     (promote EXACT @sha256 digest via Terraform + rollback manifest)
+CI checks the code and builds **one** image with a fixed `@sha256` digest. CD never rebuilds; it moves that exact image to Staging, then Production.
+
+![CI verifies the diff and builds one immutable @sha256 image; CD smoke-tests it and promotes that exact digest through Staging to Production](docs/build-once-promote.svg)
+
+## The 6 jobs in `.github/workflows/ci.yml`
+
+![Jobs 1 and 2 run in parallel and gate job 3 on every PR; on main, job 4 publishes one @sha256 image, job 5 deploys it to Staging, and job 6 promotes the same digest to Production](docs/pipeline-dag.svg)
+
+The same flow as an interactive diagram (GitHub renders it):
+
+```mermaid
+flowchart LR
+    PR([Push or Pull Request]) --> J1
+    PR --> J2
+
+    subgraph CI["CI · runs on every PR and on main"]
+        J1["1 · Lint, code smells & IaC<br/>ruff · bandit · terraform validate"]
+        J2["2 · Unit & contract tests<br/>pytest, coverage ≥ 90%"]
+        J3["3 · Container smoke test<br/>non-root image, curl /health"]
+        J1 --> J3
+        J2 --> J3
+    end
+
+    J3 -->|merge to main| J4
+
+    subgraph CD["CD · main only"]
+        J4["4 · Publish to GHCR<br/>build once → @sha256 digest"]
+        J5["5 · Deploy Staging<br/>terraform apply + smoke test"]
+        J6["6 · Promote Production<br/>same @sha256, no rebuild"]
+        J4 --> J5 --> J6
+    end
+
+    J1 -. fail .-> FIX([Fix on branch])
+    J2 -. fail .-> FIX
+    J3 -. fail .-> FIX
+    J6 -. health drops .-> RB([Re-apply previous digest])
 ```
 
-## Key CI/CD Disciplines Demonstrated
+| Job | Runs on | What it checks | Fails when |
+| --- | --- | --- | --- |
+| **1 · Lint, code smells & IaC** | PR + `main` | `ruff format --check`, `ruff check` (bugbear, complexity ≤ 8, Bandit security), `terraform fmt`/`validate` | Bad formatting, risky code, invalid Terraform |
+| **2 · Unit & contract tests** | PR + `main` | `pytest --cov-fail-under=90` | A test fails or coverage drops below 90% |
+| **3 · Container smoke test** | PR + `main` | Builds the image and calls `/health`, `/api/version`, `POST /api/score` | The container won't start or an endpoint is wrong |
+| **4 · Publish to GHCR** | `main` | Pushes the image **once** and outputs its `@sha256` digest | Build or push fails |
+| **5 · Deploy Staging** | `main` | `terraform apply` with that digest, then pulls it and smoke-tests again | Terraform rejects the ref or smoke test fails |
+| **6 · Promote Production** | `main` | `terraform apply` with the **same** digest; writes a rollback command to the job summary | Terraform apply fails |
 
-- **Fail fast on code smells & security:** `pyproject.toml` enforces `ruff` rules `E, F, W, I, B` (bugbear), `SIM` (simplify), `UP` (pyupgrade), `C90` (`max-complexity = 8`), and `S` (Bandit security), while `infra/main.tf` rejects mutable `:latest` tags at `terraform plan` time.
-- **Runtime vs. dev dependency split:** `requirements.txt` ships only minimal production packages inside the non-root (`UID 10001`) container; `requirements-dev.txt` keeps `pytest`, `httpx`, and `ruff` out of production images.
-- **Build once, promote by `@sha256` digest:** Stage 4 outputs the exact OCI digest (`ghcr.io/.../api-cicd-workflows@sha256:...`), and Stages 5 & 6 pass that digest unchanged into Terraform—never rebuilding between Staging and Production.
+## How one request flows through the app
 
-## Local Quickstart
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as FastAPI (src/api)
+    participant S as score router
+    C->>A: POST /api/score {"message": "Critical outage"}
+    A->>S: validate body (Pydantic, 1–500 chars)
+    alt invalid body
+        S-->>C: 422 Unprocessable Entity
+    else valid
+        S->>S: count urgent keywords
+        S-->>C: 200 {"priority": "high", "matched_terms": [...]}
+    end
+```
+
+## Guardrails worth copying
+
+- **Never deploy `:latest`.** `infra/main.tf` rejects any `image_ref` that is not pinned to a `:sha-…` tag or an `@sha256:` digest, so a mutable tag fails at `terraform plan`.
+- **Keep test tools out of production.** `requirements.txt` holds only runtime packages; `pytest`, `httpx`, and `ruff` live in `requirements-dev.txt`.
+- **Run as non-root.** The image runs as `UID 10001` and has a built-in `HEALTHCHECK`.
+- **Cancel stale PR runs, never `main`.** `concurrency` cancels superseded PR runs but lets `main` deployments finish.
+
+## Project layout
+
+```text
+.github/workflows/ci.yml   6-job pipeline (jobs 1–3 on PRs, 4–6 on main)
+infra/main.tf              Terraform release module (rejects :latest)
+scripts/smoke_test.sh      Starts the container and probes the endpoints
+src/api/                   FastAPI app: health, version, score
+src/tests/                 Pytest suite (100% coverage, 90% gate)
+docs/                      Pipeline diagrams used in this README
+Dockerfile                 Non-root python:3.12-slim image + HEALTHCHECK
+pyproject.toml             Pytest and Ruff rules
+Makefile                   make lint · test · tf-check · smoke
+```
+
+## Run it locally
 
 ```bash
-make install     # install runtime + dev dependencies
-make lint        # ruff format --check + code-smell & security rules
-make test        # pytest with >= 90% coverage gate
-make tf-check    # terraform fmt, init, validate, and staging plan
-make smoke       # build non-root Docker image & run live HTTP smoke tests
+make install     # runtime + dev dependencies
+make lint        # formatting, code smells, security rules
+make test        # pytest with the 90% coverage gate
+make tf-check    # terraform fmt, init, validate, and a staging plan
+make smoke       # build the image and run the HTTP smoke test
 ```
 
 ## Endpoints
 
-- `GET /health` — liveness & target environment (`{"status": "ok", "environment": "staging"}`)
-- `GET /api/version` — service name, semantic version, and baked `git_sha`
-- `POST /api/score` — validated Pydantic ticket-priority scorer (`200` high/medium/low, `422` invalid)
+- `GET /health` — `{"status": "ok", "environment": "staging"}`
+- `GET /api/version` — service name, version, and the baked-in `git_sha`
+- `POST /api/score` — scores a ticket message as `high` / `medium` / `low` (`422` if the message is empty)
