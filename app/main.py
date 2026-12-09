@@ -1,7 +1,4 @@
-"""A tiny ticket API.
-
-The app is deliberately small: this repo exists to show the CI/CD pipeline around it.
-"""
+"""A tiny ticket API."""
 
 import os
 
@@ -10,8 +7,7 @@ from pydantic import BaseModel, Field
 
 app = FastAPI(title="api-cicd-workflows")
 
-# FOCUS: the Dockerfile bakes the commit SHA in at build time,
-# so /api/version tells you exactly which build is running.
+# Set by the Dockerfile; shows which build is running.
 GIT_SHA = os.getenv("GIT_SHA", "dev")
 
 URGENT_WORDS = {"critical", "outage", "down", "urgent", "rollback", "breach"}

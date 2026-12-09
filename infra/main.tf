@@ -1,8 +1,5 @@
-# The deploy target for steps 5 and 6.
-#
-# terraform_data is a stand-in "release", so the pipeline runs a real
-# terraform apply without cloud credentials. In a real account, replace it
-# with e.g. google_cloud_run_v2_service and keep the same two variables.
+# Deploy target for steps 5 and 6. terraform_data is a stand-in so the
+# pipeline runs without cloud credentials; swap in e.g. Cloud Run for real.
 
 variable "environment" {
   type = string
