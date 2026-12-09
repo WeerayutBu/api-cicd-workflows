@@ -1,4 +1,4 @@
-"""Tests for app/main.py. `make test` fails if coverage drops below 90%."""
+"""Tests for app/main.py."""
 
 from fastapi.testclient import TestClient
 

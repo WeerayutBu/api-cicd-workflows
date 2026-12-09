@@ -1,6 +1,3 @@
 .git
-.env
-__pycache__
-*.pyc
-src/tests
 .venv
+__pycache__
