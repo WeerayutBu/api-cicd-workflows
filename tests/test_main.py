@@ -1,8 +1,10 @@
+"""Tests for app/main.py. `make test` fails if coverage drops below 90%."""
+
 from fastapi.testclient import TestClient
 
-from src.api.main import app
+from app.main import app
 
-client = TestClient(app)
+client = TestClient(app)  # calls the app in memory; no server needed
 
 
 def test_health():
@@ -17,10 +19,10 @@ def test_score_priority():
     def priority(message):
         return client.post("/api/score", json={"message": message}).json()["priority"]
 
-    assert priority("fix a typo") == "low"
-    assert priority("outage in region A") == "medium"
-    assert priority("critical outage, urgent rollback!") == "high"
+    assert priority("fix a typo") == "low"  # 0 urgent words
+    assert priority("outage in region A") == "medium"  # 1
+    assert priority("critical outage, urgent rollback!") == "high"  # 2+
 
 
-def test_score_rejects_empty_message():
+def test_empty_message_is_rejected():
     assert client.post("/api/score", json={"message": ""}).status_code == 422

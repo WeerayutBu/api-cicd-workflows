@@ -1,5 +1,8 @@
-# A stand-in "release" so CI can run a real terraform apply without cloud credentials.
-# In a real account, replace terraform_data with e.g. google_cloud_run_v2_service.
+# The deploy target for steps 5 and 6.
+#
+# terraform_data is a stand-in "release", so the pipeline runs a real
+# terraform apply without cloud credentials. In a real account, replace it
+# with e.g. google_cloud_run_v2_service and keep the same two variables.
 
 variable "environment" {
   type = string
@@ -14,6 +17,7 @@ variable "image_ref" {
   type        = string
   description = "The image built once in CI, pinned by its @sha256 digest."
 
+  # FOCUS: refuse anything not pinned by digest, so ":latest" can never be deployed.
   validation {
     condition     = can(regex("@sha256:[0-9a-f]{64}$", var.image_ref))
     error_message = "image_ref must be pinned by @sha256 digest, never :latest."
