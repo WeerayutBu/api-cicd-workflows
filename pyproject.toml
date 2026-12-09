@@ -1,13 +1,13 @@
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["src/tests"]
+testpaths = ["tests"]
 
 [tool.ruff]
 target-version = "py312"
 line-length = 100
 
 [tool.ruff.lint]
-# pycodestyle, pyflakes, imports, bugbear, simplify, complexity, security (bandit)
+# style, unused code, imports, likely bugs, simpler code, complexity, security (bandit)
 select = ["E", "F", "W", "I", "B", "SIM", "C90", "S"]
 mccabe.max-complexity = 8
-per-file-ignores = { "src/tests/*" = ["S101"] }
+per-file-ignores = { "tests/*" = ["S101"] }  # tests may use assert

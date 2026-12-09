@@ -1,3 +1,8 @@
+# CI/CD pipeline: 6 jobs.
+#   Jobs 1-3 (CI) run on every pull request and every push to main.
+#   Jobs 4-6 (CD) run on main only: build the image once, then deploy that same image.
+# Each job just calls a Makefile target, so you can run any step locally.
+
 name: CI/CD
 
 on:
@@ -8,13 +13,13 @@ on:
 permissions:
   contents: read
 
-# Cancel old runs on a PR when you push again; never cancel a deploy on main.
+# Cancel an old PR run when you push again; never cancel a deploy on main.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # ---------- CI: every PR and every push to main ----------
+  # ---------------- CI ----------------
   lint:
     name: 1 · Lint, smells & IaC
     runs-on: ubuntu-latest
@@ -44,13 +49,13 @@ jobs:
 
   smoke:
     name: 3 · Container smoke test
-    needs: [lint, test]
+    needs: [lint, test] # waits for jobs 1 and 2, which run in parallel
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: make smoke
 
-  # ---------- CD: main only. Build once, then promote the same image. ----------
+  # ---------------- CD (main only) ----------------
   publish:
     name: 4 · Publish to GHCR
     needs: smoke
@@ -59,7 +64,7 @@ jobs:
     permissions:
       packages: write
     outputs:
-      image: ${{ steps.image.outputs.ref }}
+      image: ${{ steps.image.outputs.ref }} # handed to jobs 5 and 6
     steps:
       - uses: actions/checkout@v4
       - uses: docker/login-action@v3
@@ -67,12 +72,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # FOCUS: the only place the image is built and pushed.
       - id: push
         uses: docker/build-push-action@v6
         with:
           push: true
           build-args: GIT_SHA=${{ github.sha }}
           tags: ghcr.io/weerayutbu/api-cicd-workflows:sha-${{ github.sha }}
+      # FOCUS: record the immutable digest (image@sha256:...), not a tag.
       - id: image
         run: echo "ref=ghcr.io/weerayutbu/api-cicd-workflows@${{ steps.push.outputs.digest }}" >> "$GITHUB_OUTPUT"
 
@@ -91,7 +98,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - run: make deploy ENV=staging IMAGE=${{ needs.publish.outputs.image }}
-      - run: scripts/smoke_test.sh ${{ needs.publish.outputs.image }}
+      - run: scripts/smoke_test.sh ${{ needs.publish.outputs.image }} # test what was deployed
 
   production:
     name: 6 · Promote production
@@ -100,7 +107,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
+      # FOCUS: same digest as staging. Nothing is rebuilt.
       - run: make deploy ENV=production IMAGE=${{ needs.publish.outputs.image }}
       - run: |
           echo "Promoted \`${{ needs.publish.outputs.image }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "Rollback: re-run \`make deploy ENV=production IMAGE=<previous digest>\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Rollback: \`make deploy ENV=production IMAGE=<previous digest>\`" >> "$GITHUB_STEP_SUMMARY"
